@@ -1,0 +1,86 @@
+# Install YOLO if not done already
+!pip install -q ultralytics
+
+import cv2
+import os
+import time
+from google.colab.patches import cv2_imshow
+from ultralytics import YOLO # This line was moved after pip install
+
+# Load YOLO model
+model = YOLO('yolov8n.pt')
+
+
+# Paths to images
+image_folder = ("/content/2018_7$largeimg04_Wednesday_2018_014321261.jpg",
+                "/content/elk-car-mark-gocke-fix.jpg")
+
+# Output Directory for Dataset
+output_dir = "/content/dataset/processed/"
+os.makedirs(output_dir, exist_ok=True)
+
+# Processing loop
+for image_path in image_folder:
+    image_filename = os.path.basename(image_path)
+
+    if image_filename.lower().endswith(('.png', '.jpg', '.jpeg')):
+        print(f"[INFO] Processing {image_filename}")
+
+        image = cv2.imread(image_path)
+        if image is None:
+            print(f"[ERROR] Image {image_filename} not found. Skipping.")
+            continue
+
+        image = cv2.resize(image, (640, 480))
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+        adaptive_thresh = cv2.adaptiveThreshold(blur, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                                cv2.THRESH_BINARY_INV, 11, 2)
+        edges = cv2.Canny(blur, 50, 150)
+        combined = cv2.bitwise_or(adaptive_thresh, edges)
+
+        contours, _ = cv2.findContours(combined, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        detected = False
+
+        for contour in contours:
+            area = cv2.contourArea(contour)
+            if area > 500:
+                x, y, w, h = cv2.boundingRect(contour)
+                cv2.rectangle(image, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                detected = True
+
+        yolo_results = model.predict(image_path, save=False, verbose=False)
+
+        for r in yolo_results:
+            for box in r.boxes:
+                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                conf = box.conf[0]
+                label = model.names[int(box.cls[0])]
+                label_text = f'{label} {conf:.2f}'
+
+                cv2.rectangle(image, (x1, y1), (x2, y2), (255, 0, 0), 2)
+                cv2.putText(image, label_text, (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.7, (255, 0, 0), 2)
+                detected = True
+
+                # Warning if object is near the bottom
+                if y2 > 400:
+                    cv2.putText(image, "WARNING: Object Close!", (50, 50),
+                                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
+
+        # Save processed image as dataset
+        timestamp = int(time.time())
+        clean_name = os.path.splitext(image_filename)[0]
+        output_path = f"{output_dir}{clean_name}_{timestamp}.jpg"
+        cv2.imwrite(output_path, image)
+        print(f"[INFO] Saved to dataset as {output_path}")
+
+        cv2_imshow(image)
+        cv2.waitKey(0)
+
+    else:
+        print(f"[INFO] Skipping non-image file: {image_filename}")
+
+cv2.destroyAllWindows()
